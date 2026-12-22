@@ -152,20 +152,21 @@ function toLimit(account: Json, name: string, window: Window): UsageLimit {
 	};
 }
 
-/** omp drops the whole report after 10s, so one slow account has to give up well before that. */
-const REPORT_TIMEOUT_MS = 9_000;
-const ACCOUNT_TIMEOUT_MS = 6_000;
+/** Shared by the account list and all account queries of one report. */
+const REPORT_TIMEOUT_MS = 10_000;
 
 /** Keys CPA answered 401 for. Five wrong attempts ban the client IP for 30 minutes, so each is tried once. */
 const rejectedKeys = new Set<string>();
 
+/** An account that fails keeps its windows from `previous` until they reset. */
 export async function fetchCpaUsage(
 	fetcher: Fetch,
 	root: string,
 	managementKey: string,
-	accountTimeoutMs = ACCOUNT_TIMEOUT_MS,
+	previous?: UsageReport,
+	timeoutMs = REPORT_TIMEOUT_MS,
 ): Promise<UsageReport> {
-	const signal = AbortSignal.timeout(REPORT_TIMEOUT_MS);
+	const signal = AbortSignal.timeout(timeoutMs);
 	const report = (limits: UsageLimit[], notes: string[]): UsageReport => ({
 		provider: PROVIDER_ID,
 		fetchedAt: Date.now(),
@@ -190,9 +191,8 @@ export async function fetchCpaUsage(
 		throw error;
 	}
 
-	const accountSignal = AbortSignal.any([signal, AbortSignal.timeout(accountTimeoutMs)]);
 	const call = (path: string, body: unknown) =>
-		requestJson(fetcher, `${root}/v0/management${path}`, managementKey, { body, signal: accountSignal });
+		requestJson(fetcher, `${root}/v0/management${path}`, managementKey, { body, signal });
 	const results = await Promise.all(
 		accounts
 			.filter(account => account.disabled !== true)
@@ -206,19 +206,27 @@ export async function fetchCpaUsage(
 					const unsupported = error instanceof CpaHttpError && (error.status === 501 || error.status === 404);
 					const reason = unsupported
 						? `quota not supported for ${text(account, "provider") ?? "this provider"}`
-						: accountSignal.aborted
+						: signal.aborted
 							? "timed out"
 							: error instanceof Error
 								? error.message
 								: String(error);
-					return { limits: [], note: `${name}: ${reason}` };
+					const prefix = `${text(account, "auth_index")}:`;
+					const kept = unsupported
+						? []
+						: (previous?.limits ?? []).filter(
+								limit => limit.id.startsWith(prefix) && (limit.window?.resetsAt ?? Infinity) > Date.now(),
+							);
+					return { limits: kept, timedOut: signal.aborted, note: `${name}: ${reason}${kept.length > 0 ? ", showing earlier data" : ""}` };
 				}
 			}),
 	);
-	return report(
+	const result = report(
 		results.flatMap(result => result.limits),
 		results.flatMap(result => (result.note ? [result.note] : [])),
 	);
+	if (results.some(account => account.timedOut)) result.metadata = { ...result.metadata, timedOut: true };
+	return result;
 }
 
 /** How long an opening `/usage` panel waits before it gets the previous report. */
@@ -262,8 +270,10 @@ export function createUsageProvider(
 					session.invalidate?.().catch(error => ctx.logger?.debug("CPA usage expiry failed", { error: String(error) }));
 				}, EXPIRE_DELAY_MS);
 			};
+			// omp caches every report for minutes, on disk too; one with a timeout must not block a retry.
 			const deliver = (report: UsageReport): UsageReport => {
 				refresh.unread = false;
+				if (report.metadata?.timedOut) expire();
 				return report;
 			};
 
@@ -275,7 +285,7 @@ export function createUsageProvider(
 			refresh.latest ??= ctx.previousReport ?? undefined;
 			const previous = refresh.latest;
 			const joined = refresh.running !== undefined;
-			refresh.running ??= fetchCpaUsage((url, init) => ctx.fetch(url, init), root, managementKey)
+			refresh.running ??= fetchCpaUsage((url, init) => ctx.fetch(url, init), root, managementKey, previous)
 				.then(report => {
 					refresh.unread = true;
 					return (refresh.latest = report);
