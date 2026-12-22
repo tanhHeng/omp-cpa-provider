@@ -2,9 +2,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@oh-my-pi/pi-coding-agent";
-import { configuredProviderIconValue, saveProviderIcon } from "@oh-my-pi/pi-coding-agent/config/provider-icons";
 import { fetchAccounts, fetchCatalog, isJson, type Json, normalizeRoot, text } from "./cpa.ts";
-import { installIcon } from "./icon.ts";
+import { hasIcon, installIcon, removeIcon } from "./icon.ts";
 import { toModels } from "./models.ts";
 import { cpaUsageProvider, PROVIDER_ID } from "./usage.ts";
 
@@ -42,7 +41,7 @@ function report(ctx: ExtensionContext, message: string, type: "info" | "warning"
 async function applyIcon(ctx: ExtensionContext, reset: boolean): Promise<void> {
 	try {
 		const modelsPath = ctx.modelRegistry.modelsConfigPath();
-		if (reset) await saveProviderIcon(modelsPath, PROVIDER_ID, { kind: "default" });
+		if (reset) await removeIcon(modelsPath);
 		else await installIcon(modelsPath);
 		report(ctx, reset ? "CPA icon removed" : "CPA icon configured", "info");
 	} catch (error) {
@@ -119,18 +118,18 @@ export default function cpaProvider(pi: ExtensionAPI): void {
 
 	// omp has no install hook for plugins, so the first interactive start asks instead.
 	pi.on("session_start", (_event, ctx) => {
-		if (!ctx.hasUI || readConfig(configPath).iconPrompted || configuredProviderIconValue(PROVIDER_ID)) return;
-		// Not awaited: an open dialog must not hold up startup.
-		void ctx.ui
-			.confirm(
+		if (!ctx.hasUI || readConfig(configPath).iconPrompted) return;
+		const offerIcon = async (): Promise<void> => {
+			if (await hasIcon()) return;
+			const accepted = await ctx.ui.confirm(
 				"Set up the CLIProxyAPI icon?",
 				"Downloads the logo from GitHub and sets providerIcons.cpa in models.yml. Only Tern shows it. Run /cpa-icon to do this later.",
-			)
-			.then(accepted => {
-				updateConfig(configPath, { iconPrompted: true });
-				return accepted ? applyIcon(ctx, false) : undefined;
-			})
-			.catch(error => pi.logger.warn("CPA icon prompt failed", { error: String(error) }));
+			);
+			updateConfig(configPath, { iconPrompted: true });
+			if (accepted) await applyIcon(ctx, false);
+		};
+		// Not awaited: an open dialog must not hold up startup.
+		offerIcon().catch(error => pi.logger.warn("CPA icon prompt failed", { error: String(error) }));
 	});
 
 	pi.registerCommand("cpa-icon", {
