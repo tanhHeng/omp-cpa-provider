@@ -11,10 +11,8 @@
 
 ## 安装
 
-在仓库根目录执行：
-
 ```bash
-omp plugin link .
+omp plugin install github:tanhHeng/omp-cpa-provider
 ```
 
 重启 omp，然后运行 `/login cpa`，依次输入：
@@ -52,7 +50,10 @@ omp -p "/cpa-icon reset"  # 移除图标
 
 ## 开发
 
+在仓库根目录执行：
+
 ```bash
 bun install
 bun run check
+omp plugin link .  # 在 omp 中使用当前目录的代码
 ```

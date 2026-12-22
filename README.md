@@ -11,10 +11,8 @@ An [oh-my-pi](https://github.com/can1357/oh-my-pi) provider extension for [CLIPr
 
 ## Installation
 
-From the repository root:
-
 ```bash
-omp plugin link .
+omp plugin install github:tanhHeng/omp-cpa-provider
 ```
 
 Restart omp, run `/login cpa`, and enter:
@@ -52,7 +50,10 @@ Inside omp, use `/cpa-icon`. The command downloads the [CPA Management Center](h
 
 ## Development
 
+From the repository root:
+
 ```bash
 bun install
 bun run check
+omp plugin link .  # use this checkout in omp
 ```
