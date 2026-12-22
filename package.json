@@ -1,6 +1,6 @@
 {
   "name": "omp-cpa-provider",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "CLIProxyAPI provider for oh-my-pi with /login, model discovery and native /usage",
   "type": "module",
   "license": "LGPL-3.0-only",
