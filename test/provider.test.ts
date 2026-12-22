@@ -5,6 +5,7 @@ import { toModels } from "../src/models.ts";
 import { fetchCpaUsage } from "../src/usage.ts";
 
 let accountRequests = 0;
+let hangingAccount = "";
 let upstreamCalls: { url: string; header: Record<string, string> }[] = [];
 
 const server = Bun.serve({
@@ -33,6 +34,7 @@ const server = Bun.serve({
 		const body = (await request.json()) as { auth_index: string; url: string; header: Record<string, string> };
 		if (pathname === "/v0/management/api-call") {
 			upstreamCalls.push(body);
+			if (body.auth_index === hangingAccount) await Bun.sleep(1_000);
 			if (body.auth_index === "d") return Response.json({ status_code: 401, body: "{}" });
 			const payload =
 				body.auth_index === "a"
@@ -47,6 +49,7 @@ const root = `http://127.0.0.1:${server.port}`;
 
 beforeEach(() => {
 	accountRequests = 0;
+	hangingAccount = "";
 	upstreamCalls = [];
 });
 afterAll(() => server.stop(true));
@@ -102,6 +105,13 @@ test("usage reports each account and isolates failures", async () => {
 	expect(report.notes).toEqual(["kimi@x: quota not supported for kimi", "broken@x: upstream HTTP 401"]);
 	expect(upstreamCalls.every(call => call.header.Authorization === "Bearer $TOKEN$")).toBe(true);
 	expect(upstreamCalls.find(call => call.header["ChatGPT-Account-Id"])?.header["ChatGPT-Account-Id"]).toBe("acct");
+});
+
+test("a slow account times out without losing the others", async () => {
+	hangingAccount = "a";
+	const report = await fetchCpaUsage(fetch, root, "mgmt", 200);
+	expect(report.limits.map(limit => limit.label)).toEqual(["codex · codex@x · 5h"]);
+	expect(report.notes).toContain("claude@x: timed out");
 });
 
 test("a rejected management key is sent only once", async () => {
