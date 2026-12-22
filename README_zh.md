@@ -28,6 +28,7 @@ omp plugin install github:tanhHeng/omp-cpa-provider
 - 从 CPA 自动发现模型，以 `cpa/<模型 ID>` 显示。`/cpa-refresh` 立即刷新。
 - Claude 使用 Anthropic Messages，GPT/Codex 使用 OpenAI Responses，其他模型使用 Chat Completions。
 - `/usage` 按账号显示 Claude 和 Codex 的订阅额度。其他账号需要 CPA 端的额度插件或 `quota_probe`。
+- CPA 响应慢时，`/usage` 先显示上次的数据，并在后台更新。重新打开面板或按 `r` 即可看到新数据。
 
 价格和输出上限取自 omp 内置目录；目录中没有的模型价格显示为 0。
 

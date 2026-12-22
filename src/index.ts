@@ -5,7 +5,7 @@ import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@oh-my-pi
 import { fetchAccounts, fetchCatalog, isJson, type Json, normalizeRoot, text } from "./cpa.ts";
 import { hasIcon, installIcon, removeIcon } from "./icon.ts";
 import { toModels } from "./models.ts";
-import { cpaUsageProvider, PROVIDER_ID } from "./usage.ts";
+import { createUsageProvider, PROVIDER_ID } from "./usage.ts";
 
 const DEFAULT_ROOT = "http://127.0.0.1:8317";
 /** API keys do not expire; omp requires a timestamp. */
@@ -90,13 +90,15 @@ export async function login(callbacks: OAuthLoginCallbacks, currentRoot: string)
 export default function cpaProvider(pi: ExtensionAPI): void {
 	// Holds no keys. The address is here because omp hands model discovery the API key but not the login's URL.
 	const configPath = join(getAgentDir(), "omp-cpa-provider.json");
+	const session: { invalidate?: () => Promise<void> } = {};
+	const usage = createUsageProvider(session);
 	const register = (root: string): void => {
 		pi.registerProvider(PROVIDER_ID, {
 			baseUrl: `${root}/v1`,
 			// Every model names its own api; a completions default would make omp probe the server type with the key.
 			api: "openai-responses",
 			authHeader: true,
-			usage: cpaUsageProvider,
+			usage,
 			oauth: {
 				name: "CLIProxyAPI",
 				async login(callbacks) {
@@ -115,6 +117,10 @@ export default function cpaProvider(pi: ExtensionAPI): void {
 		});
 	};
 	register(readRoot(configPath));
+
+	pi.on("session_start", (_event, ctx) => {
+		session.invalidate = () => ctx.modelRegistry.authStorage.usage.invalidate(PROVIDER_ID);
+	});
 
 	// omp has no install hook for plugins, so the first interactive start asks instead.
 	pi.on("session_start", (_event, ctx) => {

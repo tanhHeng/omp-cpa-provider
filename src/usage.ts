@@ -221,14 +221,63 @@ export async function fetchCpaUsage(
 	);
 }
 
-export const cpaUsageProvider: UsageProvider = {
-	id: PROVIDER_ID,
-	// One exhausted CPA account must not steer omp's own credential selection; CPA rotates accounts itself.
-	onDemandOnly: true,
-	supports: ({ credential }) => Boolean(credential.enterpriseUrl && credential.refreshToken),
-	async fetchUsage({ credential }, ctx) {
-		const { enterpriseUrl: root, refreshToken: managementKey } = credential;
-		if (!root || !managementKey) return null;
-		return fetchCpaUsage((url, init) => ctx.fetch(url, init), root, managementKey);
-	},
-};
+/** How long an opening `/usage` panel waits before it gets the previous report. */
+const PATIENCE_MS = 1_500;
+/** A background result this recent answers the next read without another query. */
+const READY_MS = 60_000;
+
+interface Refresh {
+	running?: Promise<UsageReport>;
+	latest?: UsageReport;
+	/** `latest` finished in the background and no read has returned it yet. */
+	unread?: boolean;
+}
+
+/**
+ * omp opens `/usage` only after every provider answered, so a slow query returns the previous report and
+ * finishes in the background. `session.invalidate` then expires omp's cached copy, so the next read asks
+ * again. Without a session (`omp usage`) there is no next read, so the query is awaited.
+ */
+export function createUsageProvider(
+	session: { invalidate?: () => Promise<void> },
+	patienceMs = PATIENCE_MS,
+): UsageProvider {
+	const refreshes = new Map<string, Refresh>();
+	return {
+		id: PROVIDER_ID,
+		// One exhausted CPA account must not steer omp's own credential selection; CPA rotates accounts itself.
+		onDemandOnly: true,
+		supports: ({ credential }) => Boolean(credential.enterpriseUrl && credential.refreshToken),
+		async fetchUsage({ credential }, ctx) {
+			const { enterpriseUrl: root, refreshToken: managementKey } = credential;
+			if (!root || !managementKey) return null;
+			const identity = `${root}\0${managementKey}`;
+			const refresh = refreshes.get(identity) ?? {};
+			refreshes.set(identity, refresh);
+
+			const { latest } = refresh;
+			if (latest && refresh.unread) {
+				refresh.unread = false;
+				if (Date.now() - latest.fetchedAt < READY_MS) return latest;
+			}
+			refresh.running ??= fetchCpaUsage((url, init) => ctx.fetch(url, init), root, managementKey)
+				.then(report => (refresh.latest = report))
+				.finally(() => {
+					refresh.running = undefined;
+				});
+			const { running } = refresh;
+			const previous = latest ?? ctx.previousReport;
+			if (!previous || !session.invalidate) return running;
+
+			const fresh = await Promise.race([running, Bun.sleep(patienceMs)]);
+			if (fresh) return fresh;
+			running
+				.then(() => {
+					refresh.unread = true;
+					return session.invalidate?.();
+				})
+				.catch(error => ctx.logger?.debug("CPA usage refresh failed", { error: String(error) }));
+			return previous;
+		},
+	};
+}
