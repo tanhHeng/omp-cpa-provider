@@ -1,38 +1,40 @@
 # omp-cpa-provider
 
-[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（CPA）的 [oh-my-pi](https://github.com/can1357/oh-my-pi) provider 扩展。需要 omp 19.8 或更高版本，支持一个 CPA 实例。
+English | [简体中文](README_zh.md)
 
-## 安装
+An [oh-my-pi](https://github.com/can1357/oh-my-pi) provider extension for [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (CPA). Requires omp 19.8 or later and supports one CPA instance.
 
-在仓库根目录执行：
+## Installation
+
+From the repository root:
 
 ```bash
 omp plugin link .
 ```
 
-重启 omp，然后运行 `/login cpa`，依次输入：
+Restart omp, run `/login cpa`, and enter:
 
-1. **CPA URL**：默认 `http://127.0.0.1:8317`，保留反向代理的路径前缀。
-2. **API key**：CPA 的 `api-keys` 之一，用于模型列表和请求。
-3. **管理密钥（可留空）**：CPA 的 `remote-management.secret-key`，填写后启用 `/usage`。
+1. **CPA URL**: defaults to `http://127.0.0.1:8317`. Reverse-proxy path prefixes are kept.
+2. **API key**: one of CPA's `api-keys`, used for the model list and model requests.
+3. **Management key (optional)**: CPA's `remote-management.secret-key`. Enables `/usage`.
 
-密钥会先验证再保存。更换地址或密钥时，重新登录即可。
+Keys are checked before they are saved. To change the URL or a key, log in again.
 
-## 功能
+## Features
 
-- 从 CPA 自动发现模型，以 `cpa/<模型 ID>` 显示。`/cpa-refresh` 立即刷新。
-- Claude 使用 Anthropic Messages，GPT/Codex 使用 OpenAI Responses，其他模型使用 Chat Completions。
-- `/usage` 按账号显示 Claude 和 Codex 的订阅额度。其他账号需要 CPA 端的额度插件或 `quota_probe`。
+- Discovers models from CPA and lists them as `cpa/<model ID>`. `/cpa-refresh` reloads the list immediately.
+- Uses Anthropic Messages for Claude, OpenAI Responses for GPT/Codex, and Chat Completions for other models.
+- Shows Claude and Codex subscription quotas per account in `/usage`. Other accounts need a quota plugin or `quota_probe` on the CPA side.
 
-价格和输出上限取自 omp 内置目录；目录中没有的模型价格显示为 0。
+Prices and output limits come from omp's built-in catalog. Models missing from the catalog show a price of 0.
 
-## 管理密钥
+## Management key
 
-- 管理密钥能修改 CPA 配置，与 API key 一起存放在 omp 的本地凭证库中。本扩展只用它查询账号和额度。
-- 远程 CPA 需要开启 `allow-remote`，请使用 HTTPS。
-- 连续 5 次错误会让 CPA 封禁客户端 IP 30 分钟，因此扩展在同一进程内不会重试被拒绝的密钥。
+- The management key can change CPA's configuration. It is stored with the API key in omp's local credential store, and this extension uses it only to query accounts and quotas.
+- A remote CPA needs `allow-remote` enabled. Use HTTPS.
+- CPA bans a client IP for 30 minutes after 5 failed attempts, so the extension does not retry a rejected key within the same process.
 
-## 开发
+## Development
 
 ```bash
 bun install

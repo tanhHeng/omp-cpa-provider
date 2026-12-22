@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "keywords": ["omp-package", "omp-extension", "cliproxyapi", "cpa"],
-  "files": ["src", "README.md"],
+  "files": ["src", "README.md", "README_zh.md"],
   "omp": {
     "extensions": ["./src/index.ts"]
   },

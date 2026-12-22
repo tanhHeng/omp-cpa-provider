@@ -1,0 +1,42 @@
+# omp-cpa-provider
+
+[English](README.md) | 简体中文
+
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（CPA）的 [oh-my-pi](https://github.com/can1357/oh-my-pi) provider 扩展。需要 omp 19.8 或更高版本，支持一个 CPA 实例。
+
+## 安装
+
+在仓库根目录执行：
+
+```bash
+omp plugin link .
+```
+
+重启 omp，然后运行 `/login cpa`，依次输入：
+
+1. **CPA URL**：默认 `http://127.0.0.1:8317`，保留反向代理的路径前缀。
+2. **API key**：CPA 的 `api-keys` 之一，用于模型列表和请求。
+3. **管理密钥（可留空）**：CPA 的 `remote-management.secret-key`，填写后启用 `/usage`。
+
+密钥会先验证再保存。更换地址或密钥时，重新登录即可。
+
+## 功能
+
+- 从 CPA 自动发现模型，以 `cpa/<模型 ID>` 显示。`/cpa-refresh` 立即刷新。
+- Claude 使用 Anthropic Messages，GPT/Codex 使用 OpenAI Responses，其他模型使用 Chat Completions。
+- `/usage` 按账号显示 Claude 和 Codex 的订阅额度。其他账号需要 CPA 端的额度插件或 `quota_probe`。
+
+价格和输出上限取自 omp 内置目录；目录中没有的模型价格显示为 0。
+
+## 管理密钥
+
+- 管理密钥能修改 CPA 配置，与 API key 一起存放在 omp 的本地凭证库中。本扩展只用它查询账号和额度。
+- 远程 CPA 需要开启 `allow-remote`，请使用 HTTPS。
+- 连续 5 次错误会让 CPA 封禁客户端 IP 30 分钟，因此扩展在同一进程内不会重试被拒绝的密钥。
+
+## 开发
+
+```bash
+bun install
+bun run check
+```
