@@ -111,9 +111,10 @@ test("usage reports each account and isolates failures", async () => {
 
 test("a slow account times out without losing the others", async () => {
 	hangingAccount = "a";
-	const report = await fetchCpaUsage(fetch, root, "mgmt", 200);
+	const report = await fetchCpaUsage(fetch, root, "mgmt", undefined, 200);
 	expect(report.limits.map(limit => limit.label)).toEqual(["codex · codex@x · 5h"]);
 	expect(report.notes).toContain("claude@x: timed out");
+	expect(report.metadata?.timedOut).toBe(true);
 });
 
 const params = {
@@ -122,22 +123,58 @@ const params = {
 };
 const previousReport = { provider: "cpa", fetchedAt: 1, limits: [] };
 
-test("a slow query shows the previous report, then the fresh one without querying again", async () => {
+test("an account that times out keeps its earlier quota until the window resets", async () => {
+	const earlier = await fetchCpaUsage(fetch, root, "mgmt");
+	const claude = earlier.limits.filter(limit => limit.id.startsWith("a:"));
+	expect(claude).toHaveLength(2);
+	const [active, reset] = claude;
+	const previous = {
+		...earlier,
+		limits: [
+			{ ...active!, window: { ...active!.window!, resetsAt: Date.now() + 60_000 } },
+			{ ...reset!, window: { ...reset!.window!, resetsAt: Date.now() - 1 } },
+		],
+	};
+	hangingAccount = "a";
+	const report = await fetchCpaUsage(fetch, root, "mgmt", previous, 200);
+	expect(report.limits.map(limit => limit.label)).toEqual([active!.label, "codex · codex@x · 5h"]);
+	expect(report.limits[0]).toEqual(previous.limits[0]!);
+	expect(report.notes).toContain("claude@x: timed out, showing earlier data");
+});
+
+test("a permanently failing account does not disable omp's cache", async () => {
+	let invalidations = 0;
+	const provider = createUsageProvider({ invalidate: async () => void invalidations++ });
+	const report = await provider.fetchUsage(params, { fetch });
+	expect(report?.notes).toContain("broken@x: upstream HTTP 401");
+	await Bun.sleep(150);
+	expect(invalidations).toBe(0);
+});
+
+test("a refresh during a slow query waits for its result", async () => {
 	hangingAccount = "a";
 	accountDelay = 200;
-	const invalidated = Promise.withResolvers<void>();
-	const provider = createUsageProvider({ invalidate: async () => invalidated.resolve() }, 20);
+	const provider = createUsageProvider({ invalidate: async () => {} }, 20);
 	const context = { fetch, previousReport };
 	expect(await provider.fetchUsage(params, context)).toBe(previousReport);
-	// A read during the query joins it.
-	expect(await provider.fetchUsage(params, context)).toBe(previousReport);
-	await invalidated.promise;
 	expect((await provider.fetchUsage(params, context))?.limits).toHaveLength(3);
 	expect(accountRequests).toBe(1);
-	// The result answers one read; a later one queries again.
+	// That result was shown, so the next read queries again.
 	hangingAccount = "";
 	await provider.fetchUsage(params, context);
 	expect(accountRequests).toBe(2);
+});
+
+test("a finished background query answers the next read", async () => {
+	hangingAccount = "a";
+	accountDelay = 100;
+	const expired = Promise.withResolvers<void>();
+	const provider = createUsageProvider({ invalidate: async () => expired.resolve() }, 20);
+	expect(await provider.fetchUsage(params, { fetch, previousReport })).toBe(previousReport);
+	await expired.promise;
+	await Bun.sleep(150);
+	expect((await provider.fetchUsage(params, { fetch }))?.limits).toHaveLength(3);
+	expect(accountRequests).toBe(1);
 });
 
 test("a slow query is awaited without a session or a previous report", async () => {
@@ -150,16 +187,15 @@ test("a slow query is awaited without a session or a previous report", async () 
 });
 
 test("a failed background query keeps the previous report", async () => {
-	let invalidations = 0;
-	const provider = createUsageProvider({ invalidate: async () => void invalidations++ }, 20);
+	const provider = createUsageProvider({ invalidate: async () => {} }, 20);
 	const failing = async () => {
 		await Bun.sleep(60);
 		throw new Error("offline");
 	};
 	const context = { fetch: failing as unknown as typeof fetch, previousReport };
 	expect(await provider.fetchUsage(params, context)).toBe(previousReport);
-	await Bun.sleep(100);
-	expect(invalidations).toBe(0);
+	// omp's copy has expired by now, so the provider has to supply the previous report itself.
+	expect(await provider.fetchUsage(params, { fetch: context.fetch })).toBe(previousReport);
 	expect((await provider.fetchUsage(params, { fetch, previousReport }))?.limits).toHaveLength(3);
 });
 
