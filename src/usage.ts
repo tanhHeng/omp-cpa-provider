@@ -152,6 +152,10 @@ function toLimit(account: Json, name: string, window: Window): UsageLimit {
 	};
 }
 
+/** omp drops the whole report after 10s, so one slow account has to give up well before that. */
+const REPORT_TIMEOUT_MS = 9_000;
+const ACCOUNT_TIMEOUT_MS = 6_000;
+
 /** Keys CPA answered 401 for. Five wrong attempts ban the client IP for 30 minutes, so each is tried once. */
 const rejectedKeys = new Set<string>();
 
@@ -159,8 +163,9 @@ export async function fetchCpaUsage(
 	fetcher: Fetch,
 	root: string,
 	managementKey: string,
-	signal?: AbortSignal,
+	accountTimeoutMs = ACCOUNT_TIMEOUT_MS,
 ): Promise<UsageReport> {
+	const signal = AbortSignal.timeout(REPORT_TIMEOUT_MS);
 	const report = (limits: UsageLimit[], notes: string[]): UsageReport => ({
 		provider: PROVIDER_ID,
 		fetchedAt: Date.now(),
@@ -185,8 +190,9 @@ export async function fetchCpaUsage(
 		throw error;
 	}
 
+	const accountSignal = AbortSignal.any([signal, AbortSignal.timeout(accountTimeoutMs)]);
 	const call = (path: string, body: unknown) =>
-		requestJson(fetcher, `${root}/v0/management${path}`, managementKey, { body, signal });
+		requestJson(fetcher, `${root}/v0/management${path}`, managementKey, { body, signal: accountSignal });
 	const results = await Promise.all(
 		accounts
 			.filter(account => account.disabled !== true)
@@ -200,9 +206,11 @@ export async function fetchCpaUsage(
 					const unsupported = error instanceof CpaHttpError && (error.status === 501 || error.status === 404);
 					const reason = unsupported
 						? `quota not supported for ${text(account, "provider") ?? "this provider"}`
-						: error instanceof Error
-							? error.message
-							: String(error);
+						: accountSignal.aborted
+							? "timed out"
+							: error instanceof Error
+								? error.message
+								: String(error);
 					return { limits: [], note: `${name}: ${reason}` };
 				}
 			}),
@@ -218,9 +226,9 @@ export const cpaUsageProvider: UsageProvider = {
 	// One exhausted CPA account must not steer omp's own credential selection; CPA rotates accounts itself.
 	onDemandOnly: true,
 	supports: ({ credential }) => Boolean(credential.enterpriseUrl && credential.refreshToken),
-	async fetchUsage({ credential, signal }, ctx) {
+	async fetchUsage({ credential }, ctx) {
 		const { enterpriseUrl: root, refreshToken: managementKey } = credential;
 		if (!root || !managementKey) return null;
-		return fetchCpaUsage((url, init) => ctx.fetch(url, init), root, managementKey, signal);
+		return fetchCpaUsage((url, init) => ctx.fetch(url, init), root, managementKey);
 	},
 };
