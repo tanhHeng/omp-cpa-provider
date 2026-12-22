@@ -28,6 +28,17 @@ Keys are checked before they are saved. To change the URL or a key, log in again
 
 Prices and output limits come from omp's built-in catalog. Models missing from the catalog show a price of 0.
 
+## Provider icon
+
+On the first interactive start after installation, the extension asks once whether to set up the CPA icon. You can also run it yourself:
+
+```bash
+omp -p "/cpa-icon"        # set the icon
+omp -p "/cpa-icon reset"  # remove it
+```
+
+Inside omp, use `/cpa-icon`. The command downloads the [CPA Management Center](https://github.com/router-for-me/Cli-Proxy-API-Management-Center) logo and sets `providerIcons.cpa` in `models.yml`, replacing any icon already set there. Only the Tern terminal displays provider icons.
+
 ## Management key
 
 - The management key can change CPA's configuration. It is stored with the API key in omp's local credential store, and this extension uses it only to query accounts and quotas.

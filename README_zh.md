@@ -28,6 +28,17 @@ omp plugin link .
 
 价格和输出上限取自 omp 内置目录；目录中没有的模型价格显示为 0。
 
+## Provider 图标
+
+安装后首次进入 omp 交互界面时，扩展会询问一次是否配置 CPA 图标。也可以手动执行：
+
+```bash
+omp -p "/cpa-icon"        # 配置图标
+omp -p "/cpa-icon reset"  # 移除图标
+```
+
+在 omp 内直接使用 `/cpa-icon`。该命令会下载 [CPA 管理面板](https://github.com/router-for-me/Cli-Proxy-API-Management-Center)的 logo，并写入 `models.yml` 的 `providerIcons.cpa`，覆盖已有设置。只有 Tern 终端会显示 provider 图标。
+
 ## 管理密钥
 
 - 管理密钥能修改 CPA 配置，与 API key 一起存放在 omp 的本地凭证库中。本扩展只用它查询账号和额度。

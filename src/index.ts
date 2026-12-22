@@ -1,8 +1,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai";
-import { type ExtensionAPI, getAgentDir } from "@oh-my-pi/pi-coding-agent";
-import { fetchAccounts, fetchCatalog, normalizeRoot } from "./cpa.ts";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@oh-my-pi/pi-coding-agent";
+import { configuredProviderIconValue, saveProviderIcon } from "@oh-my-pi/pi-coding-agent/config/provider-icons";
+import { fetchAccounts, fetchCatalog, isJson, type Json, normalizeRoot, text } from "./cpa.ts";
+import { installIcon } from "./icon.ts";
 import { toModels } from "./models.ts";
 import { cpaUsageProvider, PROVIDER_ID } from "./usage.ts";
 
@@ -10,11 +12,41 @@ const DEFAULT_ROOT = "http://127.0.0.1:8317";
 /** API keys do not expire; omp requires a timestamp. */
 const NEVER_EXPIRES = Date.UTC(2100, 0, 1);
 
+function readConfig(configPath: string): Json {
+	try {
+		const config: unknown = JSON.parse(readFileSync(configPath, "utf8"));
+		return isJson(config) ? config : {};
+	} catch {
+		return {};
+	}
+}
+
+function updateConfig(configPath: string, change: Json): void {
+	writeFileSync(configPath, `${JSON.stringify({ ...readConfig(configPath), ...change }, null, 2)}\n`);
+}
+
 function readRoot(configPath: string): string {
 	try {
-		return normalizeRoot(JSON.parse(readFileSync(configPath, "utf8")).baseUrl);
+		return normalizeRoot(text(readConfig(configPath), "baseUrl") ?? DEFAULT_ROOT);
 	} catch {
 		return DEFAULT_ROOT;
+	}
+}
+
+/** Print mode drops notifications, so `omp -p "/cpa-icon"` reports on stderr. */
+function report(ctx: ExtensionContext, message: string, type: "info" | "warning" | "error"): void {
+	if (ctx.hasUI) ctx.ui.notify(message, type);
+	else process.stderr.write(`${message}\n`);
+}
+
+async function applyIcon(ctx: ExtensionContext, reset: boolean): Promise<void> {
+	try {
+		const modelsPath = ctx.modelRegistry.modelsConfigPath();
+		if (reset) await saveProviderIcon(modelsPath, PROVIDER_ID, { kind: "default" });
+		else await installIcon(modelsPath);
+		report(ctx, reset ? "CPA icon removed" : "CPA icon configured", "info");
+	} catch (error) {
+		report(ctx, `CPA icon: ${error instanceof Error ? error.message : String(error)}`, "error");
 	}
 }
 
@@ -57,7 +89,7 @@ export async function login(callbacks: OAuthLoginCallbacks, currentRoot: string)
 }
 
 export default function cpaProvider(pi: ExtensionAPI): void {
-	// Only the address lives here: omp hands model discovery the API key but not the login's URL.
+	// Holds no keys. The address is here because omp hands model discovery the API key but not the login's URL.
 	const configPath = join(getAgentDir(), "omp-cpa-provider.json");
 	const register = (root: string): void => {
 		pi.registerProvider(PROVIDER_ID, {
@@ -71,7 +103,7 @@ export default function cpaProvider(pi: ExtensionAPI): void {
 				async login(callbacks) {
 					const credentials = await login(callbacks, readRoot(configPath));
 					const nextRoot = credentials.enterpriseUrl ?? root;
-					writeFileSync(configPath, `${JSON.stringify({ baseUrl: nextRoot }, null, 2)}\n`);
+					updateConfig(configPath, { baseUrl: nextRoot });
 					register(nextRoot);
 					return credentials;
 				},
@@ -84,6 +116,31 @@ export default function cpaProvider(pi: ExtensionAPI): void {
 		});
 	};
 	register(readRoot(configPath));
+
+	// omp has no install hook for plugins, so the first interactive start asks instead.
+	pi.on("session_start", (_event, ctx) => {
+		if (!ctx.hasUI || readConfig(configPath).iconPrompted || configuredProviderIconValue(PROVIDER_ID)) return;
+		// Not awaited: an open dialog must not hold up startup.
+		void ctx.ui
+			.confirm(
+				"Set up the CLIProxyAPI icon?",
+				"Downloads the logo from GitHub and sets providerIcons.cpa in models.yml. Only Tern shows it. Run /cpa-icon to do this later.",
+			)
+			.then(accepted => {
+				updateConfig(configPath, { iconPrompted: true });
+				return accepted ? applyIcon(ctx, false) : undefined;
+			})
+			.catch(error => pi.logger.warn("CPA icon prompt failed", { error: String(error) }));
+	});
+
+	pi.registerCommand("cpa-icon", {
+		description: "Set the CLIProxyAPI provider icon (reset: remove it)",
+		handler: async (args, ctx) => {
+			const action = args.trim();
+			if (action && action !== "reset") report(ctx, "Usage: /cpa-icon [reset]", "warning");
+			else await applyIcon(ctx, action === "reset");
+		},
+	});
 
 	pi.registerCommand("cpa-refresh", {
 		description: "Reload the CLIProxyAPI model list",
