@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "CLIProxyAPI provider for oh-my-pi with /login, model discovery and native /usage",
   "type": "module",
-  "license": "MIT",
+  "license": "LGPL-3.0-only",
   "keywords": ["omp-package", "omp-extension", "cliproxyapi", "cpa"],
   "files": ["src", "README.md", "README_zh.md"],
   "omp": {
