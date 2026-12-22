@@ -1,0 +1,112 @@
+import { afterAll, beforeEach, expect, test } from "bun:test";
+import { login } from "../src/index.ts";
+import { normalizeRoot } from "../src/cpa.ts";
+import { toModels } from "../src/models.ts";
+import { fetchCpaUsage } from "../src/usage.ts";
+
+let accountRequests = 0;
+let upstreamCalls: { url: string; header: Record<string, string> }[] = [];
+
+const server = Bun.serve({
+	port: 0,
+	async fetch(request) {
+		const { pathname } = new URL(request.url);
+		const key = request.headers.get("authorization");
+		if (pathname === "/v1/models") {
+			return key === "Bearer api"
+				? Response.json({ models: [{ slug: "gpt-5.5" }] })
+				: Response.json({ error: "invalid" }, { status: 401 });
+		}
+		if (pathname === "/v0/management/auth-files") accountRequests++;
+		if (key !== "Bearer mgmt") return Response.json({ error: "invalid management key" }, { status: 401 });
+		if (pathname === "/v0/management/auth-files") {
+			return Response.json({
+				files: [
+					{ auth_index: "a", provider: "claude", email: "claude@x" },
+					{ auth_index: "b", provider: "codex", email: "codex@x", id_token: { chatgpt_account_id: "acct" } },
+					{ auth_index: "c", provider: "kimi", email: "kimi@x" },
+					{ auth_index: "d", provider: "codex", email: "broken@x" },
+					{ auth_index: "e", provider: "claude", email: "off@x", disabled: true },
+				],
+			});
+		}
+		const body = (await request.json()) as { auth_index: string; url: string; header: Record<string, string> };
+		if (pathname === "/v0/management/api-call") {
+			upstreamCalls.push(body);
+			if (body.auth_index === "d") return Response.json({ status_code: 401, body: "{}" });
+			const payload =
+				body.auth_index === "a"
+					? { five_hour: { utilization: 25, resets_at: "2030-01-01T00:00:00Z" }, seven_day: { utilization: 100 } }
+					: { rate_limit: { primary_window: { used_percent: 40, limit_window_seconds: 18_000, reset_at: 1_900_000_000 } } };
+			return Response.json({ status_code: 200, body: JSON.stringify(payload) });
+		}
+		return Response.json({ error: "no quota provider available for credential" }, { status: 501 });
+	},
+});
+const root = `http://127.0.0.1:${server.port}`;
+
+beforeEach(() => {
+	accountRequests = 0;
+	upstreamCalls = [];
+});
+afterAll(() => server.stop(true));
+
+function answers(...values: string[]) {
+	return { onAuth() {}, onPrompt: async () => values.shift() ?? "" };
+}
+
+test("root accepts pasted endpoints and keeps proxy prefixes", () => {
+	expect(normalizeRoot("127.0.0.1:8317")).toBe("http://127.0.0.1:8317");
+	expect(normalizeRoot("https://x.dev/cpa/v1/")).toBe("https://x.dev/cpa");
+	expect(() => normalizeRoot("https://user:pw@x.dev")).toThrow();
+});
+
+test("models use the vendor protocol and skip hidden or duplicate rows", () => {
+	const models = toModels([
+		{ slug: "team/claude-opus-4-6" },
+		{ slug: "gpt-5.5", context_window: 272_000, supported_reasoning_levels: [{ effort: "high" }, { effort: "ultra" }] },
+		{ slug: "gpt-5.5" },
+		{ slug: "gemini-2.5-pro", input_modalities: ["text", "image"] },
+		{ slug: "gpt-image-2", visibility: "hide" },
+	]);
+	expect(models.map(model => [model.id, model.api as string])).toEqual([
+		["team/claude-opus-4-6", "anthropic-messages"],
+		["gpt-5.5", "openai-responses"],
+		["gemini-2.5-pro", "openai-completions"],
+	]);
+	expect(models[1]?.contextWindow).toBe(272_000);
+	expect(models[1]?.thinking?.efforts as unknown).toEqual(["high"]);
+	expect(models[2]?.input).toEqual(["text", "image"]);
+});
+
+test("login works without a management key and never probes management", async () => {
+	const credentials = await login(answers(root, "api", ""), "http://unused");
+	expect(credentials).toMatchObject({ access: "api", refresh: "", enterpriseUrl: root });
+	expect(accountRequests).toBe(0);
+});
+
+test("login validates both keys separately", async () => {
+	expect((await login(answers("", "api", "mgmt"), root)).refresh).toBe("mgmt");
+	expect(login(answers(root, "bad", ""), root)).rejects.toThrow("API key check failed");
+	expect(login(answers(root, "api", "bad"), root)).rejects.toThrow("management key check failed");
+});
+
+test("usage reports each account and isolates failures", async () => {
+	const report = await fetchCpaUsage(fetch, root, "mgmt");
+	expect(report.limits.map(limit => [limit.label, limit.amount.usedFraction, limit.status])).toEqual([
+		["claude · claude@x · 5h", 0.25, "ok"],
+		["claude · claude@x · 7d", 1, "exhausted"],
+		["codex · codex@x · 5h", 0.4, "ok"],
+	]);
+	expect(report.limits[2]?.window?.resetsAt).toBe(1_900_000_000_000);
+	expect(report.notes).toEqual(["kimi@x: quota not supported for kimi", "broken@x: upstream HTTP 401"]);
+	expect(upstreamCalls.every(call => call.header.Authorization === "Bearer $TOKEN$")).toBe(true);
+	expect(upstreamCalls.find(call => call.header["ChatGPT-Account-Id"])?.header["ChatGPT-Account-Id"]).toBe("acct");
+});
+
+test("a rejected management key is sent only once", async () => {
+	for (let attempt = 0; attempt < 6; attempt++) {
+		expect((await fetchCpaUsage(fetch, root, "wrong")).notes?.[0]).toContain("rejected the management key");
+	}
+	expect(accountRequests).toBe(1);
+});
