@@ -1,5 +1,10 @@
 # omp-cpa-provider
 
+[![oh-my-pi](https://img.shields.io/badge/oh--my--pi-%E2%89%A5%2019.8-8A2BE2?style=flat-square)](https://github.com/can1357/oh-my-pi)
+[![CLIProxyAPI](https://img.shields.io/badge/CLIProxyAPI-provider-0A7EA4?style=flat-square)](https://github.com/router-for-me/CLIProxyAPI)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+[![License: LGPL-3.0](https://img.shields.io/badge/license-LGPL--3.0-green?style=flat-square)](LICENSE)
+
 [English](README.md) | 简体中文
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（CPA）的 [oh-my-pi](https://github.com/can1357/oh-my-pi) provider 扩展。需要 omp 19.8 或更高版本，支持一个 CPA 实例。
