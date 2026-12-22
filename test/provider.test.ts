@@ -2,9 +2,10 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { login } from "../src/index.ts";
 import { normalizeRoot } from "../src/cpa.ts";
 import { toModels } from "../src/models.ts";
-import { fetchCpaUsage } from "../src/usage.ts";
+import { createUsageProvider, fetchCpaUsage } from "../src/usage.ts";
 
 let accountRequests = 0;
+let accountDelay = 1_000;
 let hangingAccount = "";
 let upstreamCalls: { url: string; header: Record<string, string> }[] = [];
 
@@ -34,7 +35,7 @@ const server = Bun.serve({
 		const body = (await request.json()) as { auth_index: string; url: string; header: Record<string, string> };
 		if (pathname === "/v0/management/api-call") {
 			upstreamCalls.push(body);
-			if (body.auth_index === hangingAccount) await Bun.sleep(1_000);
+			if (body.auth_index === hangingAccount) await Bun.sleep(accountDelay);
 			if (body.auth_index === "d") return Response.json({ status_code: 401, body: "{}" });
 			const payload =
 				body.auth_index === "a"
@@ -49,6 +50,7 @@ const root = `http://127.0.0.1:${server.port}`;
 
 beforeEach(() => {
 	accountRequests = 0;
+	accountDelay = 1_000;
 	hangingAccount = "";
 	upstreamCalls = [];
 });
@@ -112,6 +114,53 @@ test("a slow account times out without losing the others", async () => {
 	const report = await fetchCpaUsage(fetch, root, "mgmt", 200);
 	expect(report.limits.map(limit => limit.label)).toEqual(["codex · codex@x · 5h"]);
 	expect(report.notes).toContain("claude@x: timed out");
+});
+
+const params = {
+	provider: "cpa",
+	credential: { type: "oauth" as const, enterpriseUrl: root, refreshToken: "mgmt" },
+};
+const previousReport = { provider: "cpa", fetchedAt: 1, limits: [] };
+
+test("a slow query shows the previous report, then the fresh one without querying again", async () => {
+	hangingAccount = "a";
+	accountDelay = 200;
+	const invalidated = Promise.withResolvers<void>();
+	const provider = createUsageProvider({ invalidate: async () => invalidated.resolve() }, 20);
+	const context = { fetch, previousReport };
+	expect(await provider.fetchUsage(params, context)).toBe(previousReport);
+	// A read during the query joins it.
+	expect(await provider.fetchUsage(params, context)).toBe(previousReport);
+	await invalidated.promise;
+	expect((await provider.fetchUsage(params, context))?.limits).toHaveLength(3);
+	expect(accountRequests).toBe(1);
+	// The result answers one read; a later one queries again.
+	hangingAccount = "";
+	await provider.fetchUsage(params, context);
+	expect(accountRequests).toBe(2);
+});
+
+test("a slow query is awaited without a session or a previous report", async () => {
+	hangingAccount = "a";
+	accountDelay = 100;
+	const oneOff = createUsageProvider({}, 20);
+	expect((await oneOff.fetchUsage(params, { fetch, previousReport }))?.limits).toHaveLength(3);
+	const first = createUsageProvider({ invalidate: async () => {} }, 20);
+	expect((await first.fetchUsage(params, { fetch }))?.limits).toHaveLength(3);
+});
+
+test("a failed background query keeps the previous report", async () => {
+	let invalidations = 0;
+	const provider = createUsageProvider({ invalidate: async () => void invalidations++ }, 20);
+	const failing = async () => {
+		await Bun.sleep(60);
+		throw new Error("offline");
+	};
+	const context = { fetch: failing as unknown as typeof fetch, previousReport };
+	expect(await provider.fetchUsage(params, context)).toBe(previousReport);
+	await Bun.sleep(100);
+	expect(invalidations).toBe(0);
+	expect((await provider.fetchUsage(params, { fetch, previousReport }))?.limits).toHaveLength(3);
 });
 
 test("a rejected management key is sent only once", async () => {
