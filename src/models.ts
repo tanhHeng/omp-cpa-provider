@@ -1,6 +1,7 @@
 import { getBundledModelReferenceIndex, resolveModelReference } from "@oh-my-pi/pi-catalog/identity";
 import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
 import { type Json, number, text } from "./cpa.ts";
+import type { PriceLookup } from "./pricing.ts";
 
 const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 32_000;
@@ -23,15 +24,18 @@ function efforts(row: Json): string[] {
 	return EFFORTS.filter(effort => listed.has(effort));
 }
 
-export function toModels(rows: readonly Json[]): ProviderModelConfig[] {
+export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderModelConfig[] {
 	const index = getBundledModelReferenceIndex();
 	const models = new Map<string, ProviderModelConfig>();
 	for (const row of rows) {
 		const id = text(row, "slug") ?? text(row, "id");
 		if (!id || row.visibility === "hide" || models.has(id)) continue;
 		const api = apiFor(id);
-		// omp's bundled entry supplies what CPA does not report: prices, output limit, Claude thinking mode.
 		const known = resolveModelReference(id, index);
+		const bundled = known?.cost;
+		const cost = !bundled || (bundled.input === 0 && bundled.output === 0)
+			? lookup?.(id, text(row, "owned_by")) ?? bundled
+			: bundled;
 		const levels = efforts(row);
 		const contextWindow = number(row, "context_window") ?? known?.contextWindow ?? DEFAULT_CONTEXT;
 		const modalities = Array.isArray(row.input_modalities) ? row.input_modalities : known?.input;
@@ -48,11 +52,11 @@ export function toModels(rows: readonly Json[]): ProviderModelConfig[] {
 			reasoning: levels.length > 0 || known?.reasoning === true,
 			...(thinking ? { thinking } : {}),
 			input: modalities?.includes("image") ? ["text", "image"] : ["text"],
-			cost: {
-				input: known?.cost.input ?? 0,
-				output: known?.cost.output ?? 0,
-				cacheRead: known?.cost.cacheRead ?? 0,
-				cacheWrite: known?.cost.cacheWrite ?? 0,
+			cost: cost ?? {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
 			},
 			contextWindow,
 			maxTokens: Math.min(known?.maxTokens ?? DEFAULT_MAX_TOKENS, contextWindow),
