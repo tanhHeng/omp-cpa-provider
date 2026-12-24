@@ -96,6 +96,17 @@ test("bundled prices cover inferred variants without contacting models.dev", () 
 	for (const model of models) expect(model.cost.output).toBeGreaterThan(0);
 });
 
+test("a bundled model with zero input and output rates gets its exact fallback price", async () => {
+	const rows = [{ id: "qwen3-coder-plus" }];
+	const ready = Promise.withResolvers<void>();
+	const prices = createPriceLookup(async () => Response.json({
+		alibaba: { models: { "qwen3-coder-plus": { cost: { input: 0, output: 4 } } } },
+	}), ready.resolve);
+	expect(toModels(rows, prices.lookup)[0]?.cost).toMatchObject({ input: 0, output: 0 });
+	await ready.promise;
+	expect(toModels(rows, prices.lookup)[0]?.cost).toMatchObject({ input: 0, output: 4 });
+});
+
 test("discovery returns before the shared public request and keeps bundled prices", async () => {
 	const feed = Promise.withResolvers<Response>();
 	const ready = Promise.withResolvers<void>();

@@ -32,6 +32,10 @@ export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderM
 		if (!id || row.visibility === "hide" || models.has(id)) continue;
 		const api = apiFor(id);
 		const known = resolveModelReference(id, index);
+		const bundled = known?.cost;
+		const cost = !bundled || (bundled.input === 0 && bundled.output === 0)
+			? lookup?.(id, text(row, "owned_by")) ?? bundled
+			: bundled;
 		const levels = efforts(row);
 		const contextWindow = number(row, "context_window") ?? known?.contextWindow ?? DEFAULT_CONTEXT;
 		const modalities = Array.isArray(row.input_modalities) ? row.input_modalities : known?.input;
@@ -48,7 +52,7 @@ export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderM
 			reasoning: levels.length > 0 || known?.reasoning === true,
 			...(thinking ? { thinking } : {}),
 			input: modalities?.includes("image") ? ["text", "image"] : ["text"],
-			cost: known?.cost ?? lookup?.(id, text(row, "owned_by")) ?? {
+			cost: cost ?? {
 				input: 0,
 				output: 0,
 				cacheRead: 0,
