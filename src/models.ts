@@ -31,13 +31,14 @@ function efforts(row: Json): string[] {
 const VENDORS: Partial<Record<Api, string>> = { "anthropic-messages": "anthropic", "openai-responses": "openai" };
 
 /**
- * omp looks this limit up by provider, so its rules never match `cpa`. It then sends only the 5 newest images,
- * and each new one rewrites cached history. `ProviderModelConfig` lacks the field, but omp reads it.
+ * omp looks these up by provider, so its rules never match `cpa` and its defaults rewrite cached history:
+ * only the 5 newest images are sent, and a 1-hour cache counts as expired after 5 minutes.
+ * `ProviderModelConfig` lacks both fields, but omp reads them.
  */
 function vendorLimits(known: CatalogPolicyInputs | undefined, api: Api) {
 	if (!known) return {};
-	const { imageCountBudget } = resolveCatalogPolicy({ ...known, provider: VENDORS[api] ?? known.provider });
-	return { imageCountBudget };
+	const { imageCountBudget, promptCache } = resolveCatalogPolicy({ ...known, provider: VENDORS[api] ?? known.provider });
+	return { imageCountBudget, promptCache };
 }
 
 export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderModelConfig[] {
