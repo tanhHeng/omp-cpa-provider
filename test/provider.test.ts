@@ -8,7 +8,7 @@ import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { login } from "../src/index.ts";
 import { type Fetch, normalizeRoot } from "../src/cpa.ts";
 import { toModels } from "../src/models.ts";
-import { createPriceLookup } from "../src/pricing.ts";
+import { createCatalogLookup } from "../src/pricing.ts";
 import { createUsageProvider, fetchCpaUsage } from "../src/usage.ts";
 
 let accountRequests = 0;
@@ -162,7 +162,7 @@ test("bundled prices cover inferred variants without contacting models.dev", () 
 test("a bundled model with zero input and output rates gets its exact fallback price", async () => {
 	const rows = [{ id: "qwen3-coder-plus" }];
 	const ready = Promise.withResolvers<void>();
-	const prices = createPriceLookup(async () => Response.json({
+	const prices = createCatalogLookup(async () => Response.json({
 		alibaba: { models: { "qwen3-coder-plus": { cost: { input: 0, output: 4 } } } },
 	}), ready.resolve);
 	expect(toModels(rows, prices.lookup)[0]?.cost).toMatchObject({ input: 0, output: 0 });
@@ -178,7 +178,7 @@ test("discovery returns before the shared public request and keeps bundled price
 		requests.push([url, new Headers(init?.headers).get("authorization")]);
 		return feed.promise;
 	};
-	const prices = createPriceLookup(fetcher, ready.resolve);
+	const prices = createCatalogLookup(fetcher, ready.resolve);
 	const rows = [{ id: "gpt-5.5" }, { id: "new-model" }, { id: "unlisted" }];
 	const initial = toModels(rows, prices.lookup);
 	expect(initial[0]?.cost.output).toBeGreaterThan(0);
@@ -198,7 +198,7 @@ test("discovery returns before the shared public request and keeps bundled price
 test("pricing distinguishes CPA namespaces, provider IDs, ambiguous names and unknown variants", async () => {
 	const ids = ["team/claude-opus-4-6", "one/shared", "shared", "new-model", "claude-opus-4-6-custom", "bad"];
 	const ready = Promise.withResolvers<void>();
-	const prices = createPriceLookup(async () => {
+	const prices = createCatalogLookup(async () => {
 		return Response.json({
 			anthropic: { models: { "claude-opus-4-6": { cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 } } } },
 			one: { models: { shared: { cost: { input: 1, output: 2 } }, bad: { cost: { input: -1, output: 4 } } } },
@@ -207,7 +207,7 @@ test("pricing distinguishes CPA namespaces, provider IDs, ambiguous names and un
 	}, ready.resolve);
 	for (const id of ids) prices.lookup(id);
 	await ready.promise;
-	expect(ids.map(id => prices.lookup(id) ?? free)).toEqual([
+	expect(ids.map(id => prices.lookup(id)?.cost ?? free)).toEqual([
 		{ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
 		{ input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
 		free,
@@ -221,7 +221,7 @@ test("unavailable prices leave unknown models usable and allow a retry", async (
 	for (const failure of [() => Response.error(), () => new Response("invalid"), () => Promise.reject(new Error("offline"))]) {
 		let attempts = 0;
 		const ready = Promise.withResolvers<void>();
-		const prices = createPriceLookup(async () => {
+		const prices = createCatalogLookup(async () => {
 			if (++attempts === 1) return failure();
 			return Response.json({ one: { models: { custom: { cost: { input: 1, output: 2 } } } } });
 		}, ready.resolve);
