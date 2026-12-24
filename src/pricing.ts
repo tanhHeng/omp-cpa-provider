@@ -3,16 +3,46 @@ import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
 import { type Fetch, isJson, type Json, number } from "./cpa.ts";
 
 type Cost = ProviderModelConfig["cost"];
-export type PriceCatalog = ReadonlyMap<string, Json>;
+type PriceCatalog = ReadonlyMap<string, Json>;
+export type PriceLookup = (id: string, owner?: string) => Cost | undefined;
+
+/** Keep only requested prices, not the entire public feed. Cache misses until an explicit refresh. */
+export function createPriceLookup(fetcher: Fetch, onChange: () => void) {
+	const cache = new Map<string, Cost | undefined>();
+	const pending = new Map<string, { id: string; owner?: string }>();
+
+	async function load() {
+		const catalog = await fetchPrices(fetcher).catch(() => undefined);
+		let changed = false;
+		if (catalog?.size) {
+			for (const [key, { id, owner }] of pending) {
+				const cost = priceFor(catalog, id, owner);
+				cache.set(key, cost);
+				if (cost) changed = true;
+			}
+		}
+		pending.clear();
+		if (changed) onChange();
+	}
+
+	const lookup: PriceLookup = (id, owner) => {
+		const key = JSON.stringify([id, owner]);
+		if (cache.has(key)) return cache.get(key);
+		const start = pending.size === 0;
+		pending.set(key, { id, owner });
+		if (start) void load();
+		return undefined;
+	};
+	return { lookup, clear: () => cache.clear() };
+}
 
 // models.dev provider IDs that differ from omp's model lineage names.
 const VENDORS: Record<string, string> = { gemini: "google", kimi: "moonshotai", glm: "zai", qwen: "alibaba" };
 
-export async function fetchPrices(fetcher: Fetch): Promise<PriceCatalog> {
+async function fetchPrices(fetcher: Fetch): Promise<PriceCatalog> {
 	const providers = new Map<string, Json>();
 	// This public request must never carry CPA credentials or model IDs.
-	// Leave time to convert the catalog before omp's 15-second discovery deadline.
-	const response = await fetcher("https://models.dev/api.json", { signal: AbortSignal.timeout(13_500) });
+	const response = await fetcher("https://models.dev/api.json", { signal: AbortSignal.timeout(15_000) });
 	if (!response.ok) return providers;
 	const payload: unknown = await response.json();
 	if (isJson(payload)) {
@@ -37,8 +67,7 @@ function readCost(model: unknown): Cost | undefined {
 }
 
 /** Never borrow a price from a similar model, even when omp can infer its capabilities. */
-export function priceFor(catalog: PriceCatalog, id: string, owner?: string): Cost | undefined {
-	if (!catalog.size) return;
+function priceFor(catalog: PriceCatalog, id: string, owner?: string): Cost | undefined {
 	const slash = id.indexOf("/");
 	if (slash !== -1) {
 		const provider = catalog.get(id.slice(0, slash));

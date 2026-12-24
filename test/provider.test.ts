@@ -1,7 +1,9 @@
+import { setImmediate } from "node:timers/promises";
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { login } from "../src/index.ts";
 import { type Fetch, normalizeRoot } from "../src/cpa.ts";
-import { fetchModels, toModels } from "../src/models.ts";
+import { toModels } from "../src/models.ts";
+import { createPriceLookup } from "../src/pricing.ts";
 import { createUsageProvider, fetchCpaUsage } from "../src/usage.ts";
 
 let accountRequests = 0;
@@ -86,48 +88,76 @@ test("models use the vendor protocol and skip hidden or duplicate rows", () => {
 
 const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-test("discovery gets vendor prices without sending CPA credentials to models.dev", async () => {
+test("bundled prices cover inferred variants without contacting models.dev", () => {
+	const ids = ["claude-opus-4-6-thinking", "gpt-5.5-high", "gemini-3-pro-preview", "kimi-k2.5"];
+	const models = toModels([...ids.map(id => ({ id })), { id: "private", visibility: "hide" }], () => {
+		throw new Error("unexpected fallback");
+	});
+	for (const model of models) expect(model.cost.output).toBeGreaterThan(0);
+});
+
+test("discovery returns before the shared public request and keeps bundled prices", async () => {
+	const feed = Promise.withResolvers<Response>();
+	const ready = Promise.withResolvers<void>();
 	const requests: [string, string | null][] = [];
 	const fetcher: Fetch = async (url, init) => {
 		requests.push([url, new Headers(init?.headers).get("authorization")]);
-		if (url.startsWith(root)) return fetch(url, init);
-		return Response.json({
-			reseller: { models: { "gpt-5.5": { cost: { input: 8, output: 40 } } } },
-			openai: { models: { "gpt-5.5": { cost: { input: 2.25, output: 12, cache_read: 0.25 } } } },
-		});
+		return feed.promise;
 	};
-	const models = await fetchModels(fetcher, root, "api");
-	expect(requests).toContainEqual(["https://models.dev/api.json", null]);
-	expect(models[0]?.cost).toEqual({ input: 2.25, output: 12, cacheRead: 0.25, cacheWrite: 0 });
+	const prices = createPriceLookup(fetcher, ready.resolve);
+	const rows = [{ id: "gpt-5.5" }, { id: "new-model" }, { id: "unlisted" }];
+	const initial = toModels(rows, prices.lookup);
+	expect(initial[0]?.cost.output).toBeGreaterThan(0);
+	expect(initial[1]?.cost).toEqual(free);
+	feed.resolve(Response.json({
+		openai: { models: { "gpt-5.5": { cost: { input: 999, output: 999 } } } },
+		one: { models: { "new-model": { cost: { input: 2.25, output: 12, cache_read: 0.25 } } } },
+	}));
+	await ready.promise;
+	const models = toModels(rows, prices.lookup);
+	expect(models[0]?.cost).toEqual(initial[0]?.cost);
+	expect(models[1]?.cost).toEqual({ input: 2.25, output: 12, cacheRead: 0.25, cacheWrite: 0 });
+	expect(models[2]?.cost).toEqual(free);
+	expect(requests).toEqual([["https://models.dev/api.json", null]]);
 });
 
 test("pricing distinguishes CPA namespaces, provider IDs, ambiguous names and unknown variants", async () => {
-	const ids = ["team/claude-opus-4-6", "one/shared", "shared", "new-model", "gpt-5.5", "claude-opus-4-6-custom", "bad"];
-	const fetcher: Fetch = async url => {
-		if (url.startsWith(root)) return Response.json({ data: ids.map(id => ({ id })) });
+	const ids = ["team/claude-opus-4-6", "one/shared", "shared", "new-model", "claude-opus-4-6-custom", "bad"];
+	const ready = Promise.withResolvers<void>();
+	const prices = createPriceLookup(async () => {
 		return Response.json({
 			anthropic: { models: { "claude-opus-4-6": { cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 } } } },
 			one: { models: { shared: { cost: { input: 1, output: 2 } }, bad: { cost: { input: -1, output: 4 } } } },
 			two: { models: { shared: { cost: { input: 4, output: 5 } }, "new-model": { cost: { input: 0, output: 6 } } } },
 		});
-	};
-	const models = await fetchModels(fetcher, root, "api");
-	expect(models.map(model => model.cost)).toEqual([
+	}, ready.resolve);
+	for (const id of ids) prices.lookup(id);
+	await ready.promise;
+	expect(ids.map(id => prices.lookup(id) ?? free)).toEqual([
 		{ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
 		{ input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
 		free,
 		{ input: 0, output: 6, cacheRead: 0, cacheWrite: 0 },
 		free,
 		free,
-		free,
 	]);
 });
 
-test("an unavailable price feed leaves CPA models usable at zero cost", async () => {
+test("unavailable prices leave unknown models usable and allow a retry", async () => {
 	for (const failure of [() => Response.error(), () => new Response("invalid"), () => Promise.reject(new Error("offline"))]) {
-		const fetcher: Fetch = async (url, init) => url.startsWith(root) ? fetch(url, init) : failure();
-		const models = await fetchModels(fetcher, root, "api");
-		expect(models[0]).toMatchObject({ id: "gpt-5.5", api: "openai-responses", cost: free });
+		let attempts = 0;
+		const ready = Promise.withResolvers<void>();
+		const prices = createPriceLookup(async () => {
+			if (++attempts === 1) return failure();
+			return Response.json({ one: { models: { custom: { cost: { input: 1, output: 2 } } } } });
+		}, ready.resolve);
+		const discover = () => toModels([{ id: "custom" }], prices.lookup)[0];
+		expect(discover()).toMatchObject({ id: "custom", cost: free });
+		// Drain the rejected fetch or JSON parse before the next discovery.
+		await setImmediate();
+		expect(discover()?.cost).toEqual(free);
+		await ready.promise;
+		expect(discover()?.cost.output).toBe(2);
 	}
 });
 

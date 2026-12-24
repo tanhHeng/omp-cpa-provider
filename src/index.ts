@@ -4,7 +4,8 @@ import type { OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@oh-my-pi/pi-coding-agent";
 import { fetchAccounts, fetchCatalog, isJson, type Json, normalizeRoot, text } from "./cpa.ts";
 import { hasIcon, installIcon, removeIcon } from "./icon.ts";
-import { fetchModels } from "./models.ts";
+import { toModels } from "./models.ts";
+import { createPriceLookup } from "./pricing.ts";
 import { createUsageProvider, PROVIDER_ID } from "./usage.ts";
 
 const DEFAULT_ROOT = "http://127.0.0.1:8317";
@@ -92,6 +93,20 @@ export default function cpaProvider(pi: ExtensionAPI): void {
 	const configPath = join(getAgentDir(), "omp-cpa-provider.json");
 	const session: { invalidate?: () => Promise<void> } = {};
 	const usage = createUsageProvider(session);
+	// Discovery can finish before session_start. omp copies costs, so republish once prices arrive.
+	let registry: ExtensionContext["modelRegistry"] | undefined;
+	let pricesReady = false;
+	function publishPrices() {
+		if (!registry) {
+			pricesReady = true;
+			return;
+		}
+		pricesReady = false;
+		registry.refreshProvider(PROVIDER_ID, "online").catch(error =>
+			pi.logger.warn("CPA price refresh failed", { error: String(error) }),
+		);
+	}
+	const prices = createPriceLookup(fetch, publishPrices);
 	const register = (root: string): void => {
 		pi.registerProvider(PROVIDER_ID, {
 			baseUrl: `${root}/v1`,
@@ -112,13 +127,19 @@ export default function cpaProvider(pi: ExtensionAPI): void {
 				getApiKey: credentials => credentials.access,
 			},
 			// Read the address again: omp refreshes right after login, possibly through the previous registration.
-			fetchDynamicModels: async apiKey => (apiKey ? fetchModels(fetch, readRoot(configPath), apiKey) : []),
+			fetchDynamicModels: async apiKey =>
+				apiKey ? toModels(await fetchCatalog(fetch, readRoot(configPath), apiKey), prices.lookup) : [],
 		});
 	};
 	register(readRoot(configPath));
 
 	pi.on("session_start", (_event, ctx) => {
+		registry = ctx.modelRegistry;
+		if (pricesReady) publishPrices();
 		session.invalidate = () => ctx.modelRegistry.authStorage.usage.invalidate(PROVIDER_ID);
+	});
+	pi.on("session_shutdown", () => {
+		registry = undefined;
 	});
 
 	// omp has no install hook for plugins, so the first interactive start asks instead.
@@ -149,6 +170,7 @@ export default function cpaProvider(pi: ExtensionAPI): void {
 	pi.registerCommand("cpa-refresh", {
 		description: "Reload the CLIProxyAPI model list and prices",
 		handler: async (_args, ctx) => {
+			prices.clear();
 			await ctx.modelRegistry.refreshProvider(PROVIDER_ID, "online");
 			const count = ctx.modelRegistry.getAll().filter(model => model.provider === PROVIDER_ID).length;
 			ctx.ui.notify(`CPA: ${count} models`, "info");
