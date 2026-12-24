@@ -1,4 +1,5 @@
 import { getBundledModelReferenceIndex, resolveModelReference } from "@oh-my-pi/pi-catalog/identity";
+import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
 import { type Json, number, text } from "./cpa.ts";
 import type { PriceLookup } from "./pricing.ts";
@@ -31,7 +32,9 @@ export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderM
 		const id = text(row, "slug") ?? text(row, "id");
 		if (!id || row.visibility === "hide" || models.has(id)) continue;
 		const api = apiFor(id);
-		const known = resolveModelReference(id, index);
+		// omp's lookup returns the entry with the largest limits, which can be a reseller's that Anthropic rejects.
+		const own = api === "anthropic-messages" ? getBundledModel("anthropic", id.slice(id.lastIndexOf("/") + 1)) : undefined;
+		const known = own ?? resolveModelReference(id, index);
 		const bundled = known?.cost;
 		const cost = !bundled || (bundled.input === 0 && bundled.output === 0)
 			? lookup?.(id, text(row, "owned_by")) ?? bundled
