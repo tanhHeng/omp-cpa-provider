@@ -4,7 +4,7 @@ import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import type { Api as CatalogApi, CatalogPolicyInputs, Model } from "@oh-my-pi/pi-catalog/types";
 import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
 import { type Json, number, text } from "./cpa.ts";
-import type { PriceLookup } from "./pricing.ts";
+import type { CatalogLookup } from "./pricing.ts";
 
 const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 32_000;
@@ -53,7 +53,7 @@ function effortCompat(id: string, known: Model<CatalogApi> | undefined): Pick<Pr
 	return { compat: { supportsPerMessageEffort: true, supportsMidConversationSystem: true } };
 }
 
-export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderModelConfig[] {
+export function toModels(rows: readonly Json[], lookup?: CatalogLookup): ProviderModelConfig[] {
 	const index = getBundledModelReferenceIndex();
 	const models = new Map<string, ProviderModelConfig>();
 	for (const row of rows) {
@@ -64,9 +64,9 @@ export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderM
 		const own = api === "anthropic-messages" ? getBundledModel("anthropic", id.slice(id.lastIndexOf("/") + 1)) : undefined;
 		const known = own ?? resolveModelReference(id, index);
 		const bundled = known?.cost;
-		const cost = !bundled || (bundled.input === 0 && bundled.output === 0)
-			? lookup?.(id, text(row, "owned_by")) ?? bundled
-			: bundled;
+		const needsPrice = !bundled || (bundled.input === 0 && bundled.output === 0);
+		const fallback = needsPrice || !known?.name ? lookup?.(id, text(row, "owned_by")) : undefined;
+		const cost = needsPrice ? fallback?.cost ?? bundled : bundled;
 		const levels = efforts(row);
 		const contextWindow = number(row, "context_window") ?? known?.contextWindow ?? DEFAULT_CONTEXT;
 		const modalities = Array.isArray(row.input_modalities) ? row.input_modalities : known?.input;
@@ -78,7 +78,7 @@ export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderM
 					: undefined;
 		models.set(id, {
 			id,
-			name: known?.name ?? text(row, "display_name") ?? id,
+			name: known?.name ?? fallback?.name ?? text(row, "display_name") ?? id,
 			api,
 			reasoning: levels.length > 0 || known?.reasoning === true,
 			...(thinking ? { thinking } : {}),
