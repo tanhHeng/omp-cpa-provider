@@ -1,7 +1,7 @@
 import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
 import { getBundledModelReferenceIndex, resolveModelReference } from "@oh-my-pi/pi-catalog/identity";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { CatalogPolicyInputs } from "@oh-my-pi/pi-catalog/types";
+import type { Api as CatalogApi, CatalogPolicyInputs, Model } from "@oh-my-pi/pi-catalog/types";
 import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
 import { type Json, number, text } from "./cpa.ts";
 import type { PriceLookup } from "./pricing.ts";
@@ -39,6 +39,18 @@ function vendorLimits(known: CatalogPolicyInputs | undefined, api: Api) {
 	if (!known) return {};
 	const { imageCountBudget, promptCache } = resolveCatalogPolicy({ ...known, provider: VENDORS[api] ?? known.provider });
 	return { imageCountBudget, promptCache };
+}
+
+/**
+ * An effort change rewrites the cached conversation unless omp sends it as a later message, which it does only for
+ * api.anthropic.com. CPA drops that message for Antigravity, so an id must match Anthropic's own: this leaves out
+ * `claude-opus-5-5-high` (Antigravity) and `copilot/claude-opus-5`.
+ */
+function effortCompat(id: string, known: Model<CatalogApi> | undefined): Pick<ProviderModelConfig, "compat"> {
+	if (known?.provider !== "anthropic" || known.id !== id) return {};
+	const compat = known.compat as { supportsPerMessageEffort?: boolean } | undefined;
+	if (!compat?.supportsPerMessageEffort) return {};
+	return { compat: { supportsPerMessageEffort: true, supportsMidConversationSystem: true } };
 }
 
 export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderModelConfig[] {
@@ -80,6 +92,7 @@ export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderM
 			contextWindow,
 			maxTokens: Math.min(known?.maxTokens ?? DEFAULT_MAX_TOKENS, contextWindow),
 			...vendorLimits(known, api),
+			...effortCompat(id, known),
 		});
 	}
 	return [...models.values()];
