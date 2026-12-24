@@ -1,5 +1,10 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { afterAll, beforeEach, expect, test } from "bun:test";
+import { AuthStorage } from "@oh-my-pi/pi-ai/auth-storage";
+import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { login } from "../src/index.ts";
 import { type Fetch, normalizeRoot } from "../src/cpa.ts";
 import { toModels } from "../src/models.ts";
@@ -92,6 +97,32 @@ test("Claude models use Anthropic's limits instead of a reseller's", () => {
 		expect(model.maxTokens).toBeLessThanOrEqual(64_000);
 		expect(model.reasoning).toBe(true);
 		expect(model.thinking).toBeDefined();
+	}
+});
+
+test("omp applies the vendor's image limit and cache lifetimes to CPA models", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "omp-cpa-provider-"));
+	const auth = await AuthStorage.create(join(dir, "agent.db"));
+	try {
+		const registry = new ModelRegistry(auth, join(dir, "models.yml"), { cacheDbPath: join(dir, "models.db") });
+		// omp's own reference for Haiku 4.5 comes from a reseller without these rules.
+		const ids = ["claude-opus-4-6", "team/claude-haiku-4-5-20251001", "gpt-5.5", "private"];
+		registry.registerProvider("cpa", {
+			baseUrl: `${root}/v1`,
+			api: "openai-responses",
+			apiKey: "api",
+			fetchDynamicModels: async () => toModels(ids.map(slug => ({ slug, input_modalities: ["text", "image"] }))),
+		}, "test");
+		await registry.refreshProvider("cpa", "online");
+		const [opus, haiku, gpt, unknown] = ids.map(id => registry.find("cpa", id));
+		// Without a limit omp sends 5 images; without a lifetime it assumes 300 seconds.
+		for (const model of [opus, haiku, gpt]) expect(model?.imageCountBudget).toBeGreaterThan(5);
+		for (const model of [opus, haiku]) expect(model?.promptCache?.long).toBeGreaterThan(300);
+		expect(unknown).toBeDefined();
+		expect(unknown?.imageCountBudget).toBeUndefined();
+	} finally {
+		auth.close();
+		await rm(dir, { recursive: true, force: true });
 	}
 });
 
