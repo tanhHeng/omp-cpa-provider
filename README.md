@@ -25,7 +25,7 @@ Keys are checked before they are saved. To change the URL or a key, log in again
 
 ## Features
 
-- Discovers models from CPA and lists them as `cpa/<model ID>`. `/cpa-refresh` reloads the list immediately.
+- Discovers models from CPA as `cpa/<model ID>`. Display names come from omp’s built-in catalog, then CPA, then the model ID. `/cpa-refresh` reloads the list immediately.
 - Uses Anthropic Messages for Claude, OpenAI Responses for GPT/Codex, and Chat Completions for other models.
 - Shows Claude and Codex subscription quotas per account in `/usage`. Other accounts need a quota plugin or `quota_probe` on the CPA side.
 - When CPA answers slowly, `/usage` opens with the previous numbers and refreshes them in the background. Open it again or press `r` to see the new ones.

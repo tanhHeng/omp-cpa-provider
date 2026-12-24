@@ -78,7 +78,7 @@ export function toModels(rows: readonly Json[], lookup?: PriceLookup): ProviderM
 					: undefined;
 		models.set(id, {
 			id,
-			name: text(row, "display_name") ?? known?.name ?? id,
+			name: known?.name ?? text(row, "display_name") ?? id,
 			api,
 			reasoning: levels.length > 0 || known?.reasoning === true,
 			...(thinking ? { thinking } : {}),
