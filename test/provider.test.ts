@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { login } from "../src/index.ts";
-import { normalizeRoot } from "../src/cpa.ts";
-import { toModels } from "../src/models.ts";
+import { type Fetch, normalizeRoot } from "../src/cpa.ts";
+import { fetchModels, toModels } from "../src/models.ts";
 import { createUsageProvider, fetchCpaUsage } from "../src/usage.ts";
 
 let accountRequests = 0;
@@ -82,6 +82,53 @@ test("models use the vendor protocol and skip hidden or duplicate rows", () => {
 	expect(models[1]?.contextWindow).toBe(272_000);
 	expect(models[1]?.thinking?.efforts as unknown).toEqual(["high"]);
 	expect(models[2]?.input).toEqual(["text", "image"]);
+});
+
+const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+test("discovery gets vendor prices without sending CPA credentials to models.dev", async () => {
+	const requests: [string, string | null][] = [];
+	const fetcher: Fetch = async (url, init) => {
+		requests.push([url, new Headers(init?.headers).get("authorization")]);
+		if (url.startsWith(root)) return fetch(url, init);
+		return Response.json({
+			reseller: { models: { "gpt-5.5": { cost: { input: 8, output: 40 } } } },
+			openai: { models: { "gpt-5.5": { cost: { input: 2.25, output: 12, cache_read: 0.25 } } } },
+		});
+	};
+	const models = await fetchModels(fetcher, root, "api");
+	expect(requests).toContainEqual(["https://models.dev/api.json", null]);
+	expect(models[0]?.cost).toEqual({ input: 2.25, output: 12, cacheRead: 0.25, cacheWrite: 0 });
+});
+
+test("pricing distinguishes CPA namespaces, provider IDs, ambiguous names and unknown variants", async () => {
+	const ids = ["team/claude-opus-4-6", "one/shared", "shared", "new-model", "gpt-5.5", "claude-opus-4-6-custom", "bad"];
+	const fetcher: Fetch = async url => {
+		if (url.startsWith(root)) return Response.json({ data: ids.map(id => ({ id })) });
+		return Response.json({
+			anthropic: { models: { "claude-opus-4-6": { cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 } } } },
+			one: { models: { shared: { cost: { input: 1, output: 2 } }, bad: { cost: { input: -1, output: 4 } } } },
+			two: { models: { shared: { cost: { input: 4, output: 5 } }, "new-model": { cost: { input: 0, output: 6 } } } },
+		});
+	};
+	const models = await fetchModels(fetcher, root, "api");
+	expect(models.map(model => model.cost)).toEqual([
+		{ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+		{ input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+		free,
+		{ input: 0, output: 6, cacheRead: 0, cacheWrite: 0 },
+		free,
+		free,
+		free,
+	]);
+});
+
+test("an unavailable price feed leaves CPA models usable at zero cost", async () => {
+	for (const failure of [() => Response.error(), () => new Response("invalid"), () => Promise.reject(new Error("offline"))]) {
+		const fetcher: Fetch = async (url, init) => url.startsWith(root) ? fetch(url, init) : failure();
+		const models = await fetchModels(fetcher, root, "api");
+		expect(models[0]).toMatchObject({ id: "gpt-5.5", api: "openai-responses", cost: free });
+	}
 });
 
 test("login works without a management key and never probes management", async () => {

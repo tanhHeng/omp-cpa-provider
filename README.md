@@ -30,7 +30,7 @@ Keys are checked before they are saved. To change the URL or a key, log in again
 - Shows Claude and Codex subscription quotas per account in `/usage`. Other accounts need a quota plugin or `quota_probe` on the CPA side.
 - When CPA answers slowly, `/usage` opens with the previous numbers and refreshes them in the background. Open it again or press `r` to see the new ones.
 
-Prices and output limits come from omp's built-in catalog. Models missing from the catalog show a price of 0.
+Model discovery and `/cpa-refresh` fetch token and cache prices from [models.dev](https://models.dev/) without sending CPA keys or model IDs. If a price is missing, ambiguous, or unavailable, omp shows 0. This estimate does not change what your provider charges. Output limits still come from omp's built-in catalog.
 
 ## Provider icon
 

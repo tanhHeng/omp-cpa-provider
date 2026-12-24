@@ -30,7 +30,7 @@ omp plugin install github:tanhHeng/omp-cpa-provider
 - `/usage` 按账号显示 Claude 和 Codex 的订阅额度。其他账号需要 CPA 端的额度插件或 `quota_probe`。
 - CPA 响应慢时，`/usage` 先显示上次的数据，并在后台更新。重新打开面板或按 `r` 即可看到新数据。
 
-价格和输出上限取自 omp 内置目录；目录中没有的模型价格显示为 0。
+自动发现模型和执行 `/cpa-refresh` 时，插件会从 [models.dev](https://models.dev/) 获取输入、输出和缓存价格，不会向该网站发送 CPA 密钥或模型 ID。价格缺失、无法确定或获取失败时，omp 显示为 0。估算价格不影响供应商的实际收费。输出上限仍取自 omp 内置目录。
 
 ## Provider 图标
 

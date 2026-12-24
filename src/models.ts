@@ -1,6 +1,7 @@
 import { getBundledModelReferenceIndex, resolveModelReference } from "@oh-my-pi/pi-catalog/identity";
 import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
-import { type Json, number, text } from "./cpa.ts";
+import { type Fetch, fetchCatalog, type Json, number, text } from "./cpa.ts";
+import { fetchPrices, type PriceCatalog, priceFor } from "./pricing.ts";
 
 const DEFAULT_CONTEXT = 128_000;
 const DEFAULT_MAX_TOKENS = 32_000;
@@ -23,14 +24,22 @@ function efforts(row: Json): string[] {
 	return EFFORTS.filter(effort => listed.has(effort));
 }
 
-export function toModels(rows: readonly Json[]): ProviderModelConfig[] {
+export async function fetchModels(fetcher: Fetch, root: string, apiKey: string): Promise<ProviderModelConfig[]> {
+	const [rows, prices] = await Promise.all([
+		fetchCatalog(fetcher, root, apiKey),
+		fetchPrices(fetcher).catch(() => undefined),
+	]);
+	return toModels(rows, prices);
+}
+
+export function toModels(rows: readonly Json[], prices?: PriceCatalog): ProviderModelConfig[] {
 	const index = getBundledModelReferenceIndex();
 	const models = new Map<string, ProviderModelConfig>();
 	for (const row of rows) {
 		const id = text(row, "slug") ?? text(row, "id");
 		if (!id || row.visibility === "hide" || models.has(id)) continue;
 		const api = apiFor(id);
-		// omp's bundled entry supplies what CPA does not report: prices, output limit, Claude thinking mode.
+		// Keep omp's capability and limit inference separate from exact price matching.
 		const known = resolveModelReference(id, index);
 		const levels = efforts(row);
 		const contextWindow = number(row, "context_window") ?? known?.contextWindow ?? DEFAULT_CONTEXT;
@@ -48,11 +57,11 @@ export function toModels(rows: readonly Json[]): ProviderModelConfig[] {
 			reasoning: levels.length > 0 || known?.reasoning === true,
 			...(thinking ? { thinking } : {}),
 			input: modalities?.includes("image") ? ["text", "image"] : ["text"],
-			cost: {
-				input: known?.cost.input ?? 0,
-				output: known?.cost.output ?? 0,
-				cacheRead: known?.cost.cacheRead ?? 0,
-				cacheWrite: known?.cost.cacheWrite ?? 0,
+			cost: (prices && priceFor(prices, id, text(row, "owned_by"))) ?? {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
 			},
 			contextWindow,
 			maxTokens: Math.min(known?.maxTokens ?? DEFAULT_MAX_TOKENS, contextWindow),

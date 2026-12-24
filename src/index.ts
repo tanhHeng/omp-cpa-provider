@@ -4,7 +4,7 @@ import type { OAuthCredentials, OAuthLoginCallbacks } from "@oh-my-pi/pi-ai";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@oh-my-pi/pi-coding-agent";
 import { fetchAccounts, fetchCatalog, isJson, type Json, normalizeRoot, text } from "./cpa.ts";
 import { hasIcon, installIcon, removeIcon } from "./icon.ts";
-import { toModels } from "./models.ts";
+import { fetchModels } from "./models.ts";
 import { createUsageProvider, PROVIDER_ID } from "./usage.ts";
 
 const DEFAULT_ROOT = "http://127.0.0.1:8317";
@@ -112,8 +112,7 @@ export default function cpaProvider(pi: ExtensionAPI): void {
 				getApiKey: credentials => credentials.access,
 			},
 			// Read the address again: omp refreshes right after login, possibly through the previous registration.
-			fetchDynamicModels: async apiKey =>
-				apiKey ? toModels(await fetchCatalog(fetch, readRoot(configPath), apiKey)) : [],
+			fetchDynamicModels: async apiKey => (apiKey ? fetchModels(fetch, readRoot(configPath), apiKey) : []),
 		});
 	};
 	register(readRoot(configPath));
@@ -148,7 +147,7 @@ export default function cpaProvider(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("cpa-refresh", {
-		description: "Reload the CLIProxyAPI model list",
+		description: "Reload the CLIProxyAPI model list and prices",
 		handler: async (_args, ctx) => {
 			await ctx.modelRegistry.refreshProvider(PROVIDER_ID, "online");
 			const count = ctx.modelRegistry.getAll().filter(model => model.provider === PROVIDER_ID).length;
