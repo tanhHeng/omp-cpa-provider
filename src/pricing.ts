@@ -42,7 +42,8 @@ const VENDORS: Record<string, string> = { gemini: "google", kimi: "moonshotai", 
 async function fetchPrices(fetcher: Fetch): Promise<PriceCatalog> {
 	const providers = new Map<string, Json>();
 	// This public request must never carry CPA credentials or model IDs.
-	const response = await fetcher("https://models.dev/api.json", { signal: AbortSignal.timeout(15_000) });
+	// A pending fetch can keep one-off commands alive after they print the model list.
+	const response = await fetcher("https://models.dev/api.json", { signal: AbortSignal.timeout(3_000) });
 	if (!response.ok) return providers;
 	const payload: unknown = await response.json();
 	if (isJson(payload)) {
