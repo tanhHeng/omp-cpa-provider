@@ -195,6 +195,20 @@ test("discovery returns before the shared public request and keeps bundled price
 	expect(requests).toEqual([["https://models.dev/api.json", null]]);
 });
 
+test("name-only matches refresh discovery even when providers disagree on price", async () => {
+	const ready = Promise.withResolvers<void>();
+	const catalog = createCatalogLookup(async () => Response.json({
+		one: { models: { custom: { name: "Custom", cost: { input: 1, output: 2 } }, other: { name: "A" } } },
+		two: { models: { custom: { name: "Custom", cost: { input: 3, output: 4 } }, other: { name: "B" } } },
+	}), ready.resolve);
+	const discover = () => toModels([{ id: "custom", display_name: "CPA" }, { id: "other" }], catalog.lookup);
+	expect(discover()[0]?.name).toBe("CPA");
+	await ready.promise;
+	const [custom, other] = discover();
+	expect(custom).toMatchObject({ name: "Custom", cost: free });
+	expect(other?.name).toBe("other");
+});
+
 test("pricing distinguishes CPA namespaces, provider IDs, ambiguous names and unknown variants", async () => {
 	const ids = ["team/claude-opus-4-6", "one/shared", "shared", "new-model", "claude-opus-4-6-custom", "bad"];
 	const ready = Promise.withResolvers<void>();
