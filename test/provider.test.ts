@@ -86,6 +86,15 @@ test("models use the vendor protocol and skip hidden or duplicate rows", () => {
 	expect(models[2]?.input).toEqual(["text", "image"]);
 });
 
+test("Claude models use Anthropic's limits instead of a reseller's", () => {
+	for (const model of toModels([{ slug: "claude-haiku-4-5-20251001" }, { slug: "team/claude-haiku-4-5-20251001" }])) {
+		// Anthropic rejects a request for more output tokens than this.
+		expect(model.maxTokens).toBeLessThanOrEqual(64_000);
+		expect(model.reasoning).toBe(true);
+		expect(model.thinking).toBeDefined();
+	}
+});
+
 const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 test("bundled prices cover inferred variants without contacting models.dev", () => {
