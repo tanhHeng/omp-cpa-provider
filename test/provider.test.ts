@@ -100,13 +100,12 @@ test("Claude models use Anthropic's limits instead of a reseller's", () => {
 	}
 });
 
-test("omp applies the vendor's image limit and cache lifetimes to CPA models", async () => {
+/** The models omp ends up with after it loads `ids` from CPA. */
+async function loadThroughOmp(ids: string[]) {
 	const dir = await mkdtemp(join(tmpdir(), "omp-cpa-provider-"));
 	const auth = await AuthStorage.create(join(dir, "agent.db"));
 	try {
 		const registry = new ModelRegistry(auth, join(dir, "models.yml"), { cacheDbPath: join(dir, "models.db") });
-		// omp's own reference for Haiku 4.5 comes from a reseller without these rules.
-		const ids = ["claude-opus-4-6", "team/claude-haiku-4-5-20251001", "gpt-5.5", "private"];
 		registry.registerProvider("cpa", {
 			baseUrl: `${root}/v1`,
 			api: "openai-responses",
@@ -114,16 +113,40 @@ test("omp applies the vendor's image limit and cache lifetimes to CPA models", a
 			fetchDynamicModels: async () => toModels(ids.map(slug => ({ slug, input_modalities: ["text", "image"] }))),
 		}, "test");
 		await registry.refreshProvider("cpa", "online");
-		const [opus, haiku, gpt, unknown] = ids.map(id => registry.find("cpa", id));
-		// Without a limit omp sends 5 images; without a lifetime it assumes 300 seconds.
-		for (const model of [opus, haiku, gpt]) expect(model?.imageCountBudget).toBeGreaterThan(5);
-		for (const model of [opus, haiku]) expect(model?.promptCache?.long).toBeGreaterThan(300);
-		expect(unknown).toBeDefined();
-		expect(unknown?.imageCountBudget).toBeUndefined();
+		return ids.map(id => registry.find("cpa", id));
 	} finally {
 		auth.close();
 		await rm(dir, { recursive: true, force: true });
 	}
+}
+
+test("omp applies the vendor's image limit and cache lifetimes to CPA models", async () => {
+	// omp's own reference for Haiku 4.5 comes from a reseller without these rules.
+	const [opus, haiku, gpt, unknown] = await loadThroughOmp([
+		"claude-opus-4-6",
+		"team/claude-haiku-4-5-20251001",
+		"gpt-5.5",
+		"private",
+	]);
+	// Without a limit omp sends 5 images; without a lifetime it assumes 300 seconds.
+	for (const model of [opus, haiku, gpt]) expect(model?.imageCountBudget).toBeGreaterThan(5);
+	for (const model of [opus, haiku]) expect(model?.promptCache?.long).toBeGreaterThan(300);
+	expect(unknown).toBeDefined();
+	expect(unknown?.imageCountBudget).toBeUndefined();
+});
+
+test("omp sends effort changes as messages only for ids that CPA lists under Anthropic's own name", async () => {
+	const [opus, sonnet, ...others] = await loadThroughOmp([
+		"claude-opus-5",
+		"claude-sonnet-5-5",
+		"claude-opus-4-6", // does not support it
+		"claude-opus-5-5-high", // Antigravity
+		"copilot/claude-opus-5",
+	]);
+	for (const model of [opus, sonnet]) {
+		expect(model?.compat).toMatchObject({ supportsPerMessageEffort: true, supportsMidConversationSystem: true });
+	}
+	for (const model of others) expect(model?.compat).toMatchObject({ supportsPerMessageEffort: false });
 });
 
 const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
