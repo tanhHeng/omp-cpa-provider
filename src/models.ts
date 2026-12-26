@@ -1,7 +1,7 @@
 import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
 import { getBundledModelReferenceIndex, resolveModelReference } from "@oh-my-pi/pi-catalog/identity";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
-import type { Api as CatalogApi, CatalogPolicyInputs, Model } from "@oh-my-pi/pi-catalog/types";
+import type { CatalogPolicyInputs, Model } from "@oh-my-pi/pi-catalog/types";
 import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
 import { type Json, number, text } from "./cpa.ts";
 import type { CatalogLookup } from "./pricing.ts";
@@ -41,16 +41,21 @@ function vendorLimits(known: CatalogPolicyInputs | undefined, api: Api) {
 	return { imageCountBudget, promptCache };
 }
 
-/**
- * An effort change rewrites the cached conversation unless omp sends it as a later message, which it does only for
- * api.anthropic.com. CPA drops that message for Antigravity, so an id must match Anthropic's own: this leaves out
- * `claude-opus-5-5-high` (Antigravity) and `copilot/claude-opus-5`.
- */
-function effortCompat(id: string, known: Model<CatalogApi> | undefined): Pick<ProviderModelConfig, "compat"> {
-	if (known?.provider !== "anthropic" || known.id !== id) return {};
-	const compat = known.compat as { supportsPerMessageEffort?: boolean } | undefined;
-	if (!compat?.supportsPerMessageEffort) return {};
-	return { compat: { supportsPerMessageEffort: true, supportsMidConversationSystem: true } };
+// Aliases and namespaced ids can route to backends such as Antigravity that drop Claude control messages.
+function anthropicCompat(id: string, own: Model<"anthropic-messages"> | undefined): Pick<ProviderModelConfig, "compat"> {
+	if (own?.id !== id || !own.compat) return {};
+	const { compat } = own;
+	return {
+		compat: {
+			supportsPerMessageEffort: compat.supportsPerMessageEffort,
+			supportsMidConversationSystem: compat.supportsMidConversationSystem,
+			supportsMidConversationToolChanges: compat.supportsMidConversationToolChanges,
+			supportsTurnScopedSystem: compat.supportsTurnScopedSystem,
+			supportsThinkingBindingControls: compat.supportsThinkingBindingControls,
+			supportsThinkingDisplayUpdates: compat.supportsThinkingDisplayUpdates,
+			replayUnsignedThinking: false,
+		},
+	};
 }
 
 export function toModels(rows: readonly Json[], lookup?: CatalogLookup): ProviderModelConfig[] {
@@ -61,7 +66,9 @@ export function toModels(rows: readonly Json[], lookup?: CatalogLookup): Provide
 		if (!id || row.visibility === "hide" || models.has(id)) continue;
 		const api = apiFor(id);
 		// omp's lookup returns the entry with the largest limits, which can be a reseller's that Anthropic rejects.
-		const own = api === "anthropic-messages" ? getBundledModel("anthropic", id.slice(id.lastIndexOf("/") + 1)) : undefined;
+		const own = api === "anthropic-messages"
+			? getBundledModel<"anthropic-messages">("anthropic", id.slice(id.lastIndexOf("/") + 1))
+			: undefined;
 		const known = own ?? resolveModelReference(id, index);
 		const bundled = known?.cost;
 		const needsPrice = !bundled || (bundled.input === 0 && bundled.output === 0);
@@ -92,7 +99,7 @@ export function toModels(rows: readonly Json[], lookup?: CatalogLookup): Provide
 			contextWindow,
 			maxTokens: Math.min(known?.maxTokens ?? DEFAULT_MAX_TOKENS, contextWindow),
 			...vendorLimits(known, api),
-			...effortCompat(id, known),
+			...anthropicCompat(id, own),
 		});
 	}
 	return [...models.values()];

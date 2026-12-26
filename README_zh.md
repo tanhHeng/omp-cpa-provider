@@ -27,6 +27,7 @@ omp plugin install github:tanhHeng/omp-cpa-provider
 
 - 从 CPA 自动发现模型，模型标识为 `cpa/<模型 ID>`。优先显示 omp 内置目录中的名称，其次是 models.dev 和 CPA 提供的名称，最后是模型 ID。`/cpa-refresh` 立即刷新。
 - Claude 使用 Anthropic Messages，GPT/Codex 使用 OpenAI Responses，其他模型使用 Chat Completions。
+- 模型 ID 与 Anthropic 官方目录完全一致时，omp 可按模型能力在对话中增减工具、发送仅当轮有效的系统提示、显示思考进度。omp 不再把无签名的推理内容作为思考块重发。带前缀的 ID（如 `team/claude-opus-5-6`）和其他别名仍使用 omp 的代理默认设置。
 - `/usage` 按账号显示 Claude 和 Codex 的订阅额度。其他账号需要 CPA 端的额度插件或 `quota_probe`。
 - CPA 响应慢时，`/usage` 先显示上次的数据，并在后台更新。重新打开面板或按 `r` 即可看到新数据。
 
