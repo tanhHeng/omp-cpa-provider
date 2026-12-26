@@ -149,6 +149,44 @@ test("omp sends effort changes as messages only for ids that CPA lists under Ant
 	for (const model of others) expect(model?.compat).toMatchObject({ supportsPerMessageEffort: false });
 });
 
+test("omp uses Claude controls independently of effort support without opting into first-party transport", async () => {
+	const [opus, older, haiku] = await loadThroughOmp(["claude-opus-5-6", "claude-opus-4-8", "claude-haiku-4-5-20251001"]);
+	expect(opus?.compat).toMatchObject({
+		supportsMidConversationToolChanges: true,
+		supportsTurnScopedSystem: true,
+		supportsThinkingBindingControls: true,
+		supportsThinkingDisplayUpdates: true,
+		replayUnsignedThinking: false,
+		officialEndpoint: false,
+		supportsLongCacheRetention: false,
+	});
+	expect(older?.compat).toMatchObject({
+		supportsMidConversationSystem: true,
+		supportsTurnScopedSystem: true,
+		supportsMidConversationToolChanges: true,
+		supportsPerMessageEffort: false,
+		supportsThinkingBindingControls: false,
+		supportsThinkingDisplayUpdates: false,
+	});
+	expect(haiku?.compat).toMatchObject({
+		supportsTurnScopedSystem: false,
+		supportsMidConversationToolChanges: false,
+		replayUnsignedThinking: false,
+	});
+});
+
+test("Claude variants and prefixed routes keep omp's proxy behavior for tool changes and unsigned history", async () => {
+	for (const model of await loadThroughOmp(["claude-opus-5-5-high", "team/claude-opus-5-6"])) {
+		expect(model?.compat).toMatchObject({
+			supportsMidConversationToolChanges: false,
+			supportsTurnScopedSystem: false,
+			supportsThinkingBindingControls: false,
+			supportsThinkingDisplayUpdates: false,
+			replayUnsignedThinking: true,
+		});
+	}
+});
+
 const free = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 test("bundled prices cover inferred variants without contacting models.dev", () => {
